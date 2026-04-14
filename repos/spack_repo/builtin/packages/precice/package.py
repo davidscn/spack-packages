@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
 from spack_repo.builtin.build_systems.cmake import CMakePackage
+from spack_repo.builtin.build_systems.cuda import CudaPackage
+from spack_repo.builtin.build_systems.rocm import ROCmPackage
 
 from spack.package import *
 
 
-class Precice(CMakePackage):
+class Precice(CMakePackage, CudaPackage, ROCmPackage):
     """preCICE (Precise Code Interaction Coupling Environment) is a
     coupling library for partitioned multi-physics simulations.
     Partitioned means that preCICE couples existing programs (solvers)
@@ -58,6 +60,7 @@ class Precice(CMakePackage):
     variant("petsc", default=True, description="Enable PETSc support")
     variant("python", default=False, description="Enable Python support", when="@2:")
     variant("shared", default=True, description="Build shared libraries")
+    variant("kokkos-kernels", default=False, description="Enable performance-portable mapping support via Kokkos Kernels", when="@3.4.1:")
 
     depends_on("c", type="build")  # generated
     depends_on("cxx", type="build")  # generated
@@ -141,6 +144,30 @@ class Precice(CMakePackage):
         sha256="6a38783eec984a59991f0895d411212e0ba1ebd2ec2c8f53f962df8facbc0344",
     )
 
+    with when("@3.4.1: +kokkos-kernels"):
+        depends_on("kokkos")
+        depends_on("kokkos-kernels")
+        depends_on("kokkos+sycl", when="+sycl")
+        depends_on("kokkos+openmp", when="+openmp")
+
+
+    for cuda_arch in CudaPackage.cuda_arch_values:
+        conflicts("+cuda", when="cuda_arch=none")
+        depends_on(
+            "kokkos+cuda+wrapper+cuda_lambda+cuda_constexpr cuda_arch=%s" % cuda_arch,
+            when="+kokkos-kernels +cuda cuda_arch=%s" % cuda_arch,
+        )
+        depends_on(
+            "kokkos-kernels+cuda cuda_arch=%s" % cuda_arch,
+            when="+kokkos-kernels +cuda cuda_arch=%s" % cuda_arch,
+        )
+
+    for arch in ROCmPackage.amdgpu_targets:
+        depends_on(
+            "kokkos +rocm amdgpu_target=%s" % arch,
+            when="+kokkos-kernels +rocm amdgpu_target=%s" % arch,
+        )
+
     def xsdk_tpl_args(self):
         return [
             "-DTPL_ENABLE_BOOST:BOOL=ON",
@@ -179,6 +206,10 @@ class Precice(CMakePackage):
         else:
             cmake_args.append("-DPYTHON=OFF")
 
+        if spec.satisfies("@3.4.1:"):
+            cmake_args.append(self.define_from_variant("PRECICE_FEATURE_KOKKOS_KERNELS_MAPPING", "kokkos-kernels"))
+
+        # cmake_args.append("-DPRECICE_BUILD_UNITY:BOOL=OFF")
         # The xSDK installation policies were implemented after 1.5.2.
         # The TPL arguments were removed in 3.0.0.
         if spec.satisfies("@1.6:3"):
